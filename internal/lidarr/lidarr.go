@@ -711,3 +711,45 @@ func (c *Client) Ping(ctx context.Context) error {
 	}
 	return c.do(ctx, http.MethodGet, "system/status", nil, &status)
 }
+
+// DeemixARL returns the Deezer ARL from Lidarr's Deemix plugin (download
+// client first, then indexer), so the ARL is kept in one place. The value is
+// only returned, never put in an error.
+func (c *Client) DeemixARL(ctx context.Context) (string, error) {
+	for _, path := range []string{"downloadclient", "indexer"} {
+		var list []struct {
+			Implementation string `json:"implementation"`
+			Fields         []struct {
+				Name  string `json:"name"`
+				Value any    `json:"value"`
+			} `json:"fields"`
+		}
+		if err := c.do(ctx, http.MethodGet, path, nil, &list); err != nil {
+			return "", err
+		}
+		for _, item := range list {
+			if !strings.EqualFold(item.Implementation, "Deemix") {
+				continue
+			}
+			for _, f := range item.Fields {
+				if v, ok := f.Value.(string); ok && f.Name == "arl" && isARL(v) {
+					return v, nil
+				}
+			}
+		}
+	}
+	return "", errors.New("no Deezer ARL in Lidarr's Deemix settings")
+}
+
+// isARL: a Deezer ARL is a long hex token (Lidarr masks secrets as ****).
+func isARL(v string) bool {
+	if len(v) < 100 {
+		return false
+	}
+	for _, r := range v {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
+			return false
+		}
+	}
+	return true
+}

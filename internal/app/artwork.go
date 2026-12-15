@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nomedialoaded/nomediaplayer/internal/mpd"
 	"image"
 	"math/rand/v2"
 	"os"
@@ -55,7 +56,8 @@ func (m libraryShell) artURLs() (string, string) {
 			return key, remote
 		}
 		// nml: The Music view shows the cover of the song in Details (one key per folder).
-		if s, ok := m.musicDetailSong(); ok && s.File != "" {
+		// ☁ online streams have no picture in MPD (asking would fetch the stream).
+		if s, ok := m.musicDetailSong(); ok && s.File != "" && !mpd.IsRemote(s.File) {
 			return musicArtPrefix + s.File, ""
 		}
 		return "", ""

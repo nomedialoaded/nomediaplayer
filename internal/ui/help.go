@@ -130,6 +130,10 @@ var helpPages = []helpPage{
 			{"B", "Album favourite on / off"},
 			{"", "On the chosen track, else what plays"},
 		}},
+		{"Online  (/ → Online tab, navidrome_url = Octo)", [][2]string{
+			{"☁", "Not in your library yet: plays as a stream"},
+			{"S", "Save ☁ to the library (Deemix, deemix_url)"},
+		}},
 	}},
 	{"Podcasts", []helpSection{
 		{"Shows  (column 1)", [][2]string{

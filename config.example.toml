@@ -31,10 +31,13 @@ podcast_index_secret = ""      # by e-mail from https://api.podcastindex.org/
 navidrome_url = ""             # e.g. "http://navidrome.lan:4533"
 navidrome_user = ""
 navidrome_password = ""
+octo = false                   # true = navidrome_url is an Octo server: Online search tab + ☁ songs
 
 # --- Lidarr (request artists/albums, follow downloads) ---
 lidarr_url = ""                # e.g. "http://lidarr.lan:8686"
 lidarr_api_key = ""
+deemix_url = ""                # e.g. "http://deemix.lan:6595": S saves an online (☁) song
+deemix_arl = ""                # empty = read the Deezer ARL from Lidarr's Deemix plugin
 flac_to_mp3 = false            # Lidarr FLAC imports → MP3 320, FLAC to the trash
                                # (needs ffmpeg/ffprobe, gio or trash-put, and a writable music_dir
                                #  that is the same library as Lidarr's root folder)

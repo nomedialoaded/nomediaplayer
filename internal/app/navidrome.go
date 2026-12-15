@@ -235,7 +235,8 @@ func ndLookup(ctx context.Context, client *subsonic.Client, s mpd.Song) (subsoni
 	}
 	best, score := subsonic.Song{}, 0
 	for _, f := range found {
-		if !strings.EqualFold(strings.TrimSpace(f.Title), title) {
+		// Octo also lists songs you don't have (☁): only library songs match.
+		if f.Online() || !strings.EqualFold(strings.TrimSpace(f.Title), title) {
 			continue
 		}
 		sc := 1

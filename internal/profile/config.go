@@ -32,6 +32,10 @@ type Config struct {
 	NavidromeURL      string `toml:"navidrome_url"`
 	NavidromeUser     string `toml:"navidrome_user"`
 	NavidromePassword string `toml:"navidrome_password"`
+	// nml: Octo says navidrome_url is an Octo server (a Subsonic proxy that
+	// also finds songs outside the library). Only then the Online search tab
+	// and ☁ songs appear; plain Navidrome users never see them. Default off.
+	Octo bool `toml:"octo"`
 	// nml: view at startup: "music" (default) or "podcasts" ("muziek" = music).
 	StartView string `toml:"start_view"`
 	// nml: lyrics. MusicDir is MPD's music_directory (for .lrc files next to
@@ -45,6 +49,11 @@ type Config struct {
 	LidarrAPIKey string `toml:"lidarr_api_key"`
 	// nml: convert FLAC that Lidarr imports to MP3 320 with the local ffmpeg.
 	FlacToMP3 bool `toml:"flac_to_mp3"`
+	// nml: Deemix server to save single online songs (S) to the library;
+	// empty = off. The Deezer ARL comes from Lidarr's Deemix settings unless
+	// DeemixARL is set.
+	DeemixURL string `toml:"deemix_url"`
+	DeemixARL string `toml:"deemix_arl"`
 	// nml: Home Assistant (Music Assistant speakers, hand-off); empty = off.
 	HAURL   string `toml:"ha_url"`
 	HAToken string `toml:"ha_token"`

@@ -110,6 +110,10 @@ func setupSteps(section string) []setupStep {
 		{section: setupNavidrome, kind: stepInput, key: "navidrome_user", title: "Navidrome", body: "User name:"},
 		{section: setupNavidrome, kind: stepInput, key: "navidrome_password", secret: true, title: "Navidrome", body: "Password:"},
 		{section: setupNavidrome, kind: stepTest, title: "Navidrome", body: "Connecting to Navidrome…", test: testNavidrome},
+		{section: setupNavidrome, kind: stepAsk, key: "octo", title: "Navidrome · Octo",
+			body: "Is this server Octo (a proxy in front of Navidrome)?\n" +
+				"Then the search gets an Online tab with songs you don't\n" +
+				"have yet (☁). Plain Navidrome: answer no."},
 	}
 	lidarrSteps := []setupStep{
 		{section: setupLidarr, kind: stepAsk, key: "lidarr", gate: true, title: "Lidarr",
@@ -314,7 +318,7 @@ func (w *setupWizard) set(key, value string) error {
 // switchOff clears a section's keys (answered "no").
 func (w *setupWizard) switchOff(section string) {
 	keys := map[string][]string{
-		setupNavidrome: {"navidrome_url", "navidrome_user", "navidrome_password"},
+		setupNavidrome: {"navidrome_url", "navidrome_user", "navidrome_password", "octo"},
 		setupLidarr:    {"lidarr_url", "lidarr_api_key", "flac_to_mp3"},
 		setupSpeakers:  {"ha_url", "ha_token", "ma_url", "ma_token"},
 	}[section]
@@ -437,7 +441,7 @@ func (w *setupWizard) summary() string {
 	if c.MusicDir != "" {
 		fmt.Fprintf(&b, "%-12s %s\n", "Music folder", c.MusicDir)
 	}
-	fmt.Fprintf(&b, "%-12s %s\n", "Navidrome", state(c.NavidromeURL != "", c.NavidromeURL))
+	fmt.Fprintf(&b, "%-12s %s\n", "Navidrome", state(c.NavidromeURL != "", navidromeDetail(c)))
 	fmt.Fprintf(&b, "%-12s %s\n", "Lidarr", state(c.LidarrURL != "", lidarrDetail(c)))
 	fmt.Fprintf(&b, "%-12s %s\n", "Speakers", state(c.HAURL != "", c.HAURL))
 	fmt.Fprintf(&b, "%-12s %s\n", "Podcasts", state(c.Podcasts, podcastDetail(c)))
@@ -694,7 +698,9 @@ func (m *libraryShell) applyIntegrations() tea.Cmd {
 		return nil
 	}
 	ms.nd = newND(cfg.NavidromeURL, cfg.NavidromeUser, cfg.NavidromePassword)
+	ms.octo = cfg.Octo
 	ms.lidarr = newLidarrState(cfg.LidarrURL, cfg.LidarrAPIKey)
+	ms.deemix = newDeemixState(cfg.DeemixURL, cfg.DeemixARL)
 	ms.speakers = newSpeakerState(cfg.HAURL, cfg.HAToken, cfg.MAURL, cfg.MAToken)
 	ms.lyrics = newLyricsState(cfg.MusicDir, m.s.paths.State, cfg.LyricsOnline)
 	if ms.flac == nil || !cfg.FlacToMP3 {
@@ -874,13 +880,21 @@ func setupRows(cfg profile.Config) [][2]string {
 	return [][2]string{
 		{"a", "Run the whole setup again"},
 		{"m", "Music library (MPD)     " + mpdLine},
-		{"v", "Navidrome               " + state(cfg.NavidromeURL != "", cfg.NavidromeURL)},
+		{"v", "Navidrome               " + state(cfg.NavidromeURL != "", navidromeDetail(cfg))},
 		{"r", "Lidarr                  " + state(cfg.LidarrURL != "", lidarrDetail(cfg))},
 		{"s", "Speakers (HA + MA)      " + state(cfg.HAURL != "", cfg.HAURL)},
 		{"c", "Podcasts                " + state(cfg.Podcasts, dir)},
 		{"w", "Theme                   " + themeDetail(cfg)},
 		{"o", "Online lyrics           " + lyr},
 	}
+}
+
+// navidromeDetail is the Navidrome line in the summary and the Setup page.
+func navidromeDetail(c profile.Config) string {
+	if c.Octo {
+		return c.NavidromeURL + " · Octo"
+	}
+	return c.NavidromeURL
 }
 
 // cleanServerURL turns what people paste (often the browser's address bar,

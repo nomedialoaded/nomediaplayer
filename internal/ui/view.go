@@ -736,7 +736,7 @@ func (m Model) View() tea.View {
 func musicHints(focus Panel) []hint {
 	switch focus {
 	case Episodes:
-		return []hint{{"Enter", "play"}, {"o", "album"}, {"a", "add"}, {"A", "all"}, {"w", "tracks/albums"}, {"/", "search"}, {"f", "filter"}, {"p", "playlist"}, {"b", "favourite"}, {"x", "remove from playlist"}, {"Space", "pause"}, {",/.", "seek"}, {"n/v", "next/previous"}, {"z/r", "shuffle/repeat"}, {"L", "lyrics"}, {"M", "podcasts"}, {"?", "help"}, {"q", "quit"}}
+		return []hint{{"Enter", "play"}, {"o", "album"}, {"a", "add"}, {"A", "all"}, {"w", "tracks/albums"}, {"/", "search"}, {"f", "filter"}, {"p", "playlist"}, {"b", "favourite"}, {"S", "save ☁"}, {"x", "remove from playlist"}, {"Space", "pause"}, {",/.", "seek"}, {"n/v", "next/previous"}, {"z/r", "shuffle/repeat"}, {"L", "lyrics"}, {"M", "podcasts"}, {"?", "help"}, {"q", "quit"}}
 	case Queue:
 		return []hint{{"Enter", "play"}, {"d/Del", "remove"}, {"D", "clear"}, {"P", "save as playlist"}, {"/", "search"}, {"f", "filter"}, {"p", "playlist"}, {"b", "favourite"}, {"Space", "pause"}, {",/.", "seek"}, {"n/v", "next/previous"}, {"M", "podcasts"}, {"?", "help"}, {"q", "quit"}}
 	case Favorites:

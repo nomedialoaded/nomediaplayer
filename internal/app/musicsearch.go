@@ -28,9 +28,25 @@ var searchScopes = []searchScope{
 	{"title", "Track"},
 	{"genre", "Genre"},
 	{"lidarr", "Lidarr"}, // nml: not in MPD → find it in Lidarr
+	{"online", "Online"}, // nml: library + songs you don't have (Octo)
 }
 
-const lidarrScope = 5
+const (
+	lidarrScope = 5
+	onlineScope = 6
+)
+
+// scopeOn: the Lidarr and Online tabs only show when that server is set up
+// (Online: Navidrome with octo = true).
+func (ms *musicState) scopeOn(scope int) bool {
+	switch scope {
+	case lidarrScope:
+		return ms.lidarrOn()
+	case onlineScope:
+		return ms.nd != nil && ms.octo
+	}
+	return true
+}
 
 // musicSearch is the open search dialog.
 type musicSearch struct {
@@ -74,8 +90,8 @@ func (m *libraryShell) renderMusicSearch() {
 	}
 	var tabs []string
 	for i, s := range searchScopes {
-		if i == lidarrScope && !m.music.lidarrOn() {
-			continue // nml: Lidarr not set up
+		if !m.music.scopeOn(i) {
+			continue // nml: Lidarr / Navidrome not set up
 		}
 		if i == sd.scope {
 			tabs = append(tabs, "["+s.label+"]")
@@ -108,7 +124,7 @@ func (m libraryShell) musicSearchKey(msg tea.KeyPressMsg) (libraryShell, tea.Cmd
 			step = len(searchScopes) - 1
 		}
 		sd.scope = (sd.scope + step) % len(searchScopes)
-		if sd.scope == lidarrScope && !m.music.lidarrOn() {
+		for !m.music.scopeOn(sd.scope) {
 			sd.scope = (sd.scope + step) % len(searchScopes)
 		}
 	case "enter":
@@ -130,7 +146,7 @@ func (m libraryShell) musicSearchKey(msg tea.KeyPressMsg) (libraryShell, tea.Cmd
 		m.music.tracks, m.music.trackND = nil, nil
 		m.renderMusic()
 		m.Model = m.Model.Select(ui.Podcasts, source).WithFocus(ui.Episodes)
-		return m, m.musicLoadSearch(source)
+		return m, m.musicLoadTracks(source)
 	default:
 		ti := ui.TextInput{Value: sd.input, Limit: 300}
 		ti.EditKey(msg)
@@ -198,6 +214,9 @@ func (ms *musicState) searchItem() []ui.Item {
 func searchExplain(scope int) string {
 	if scope == lidarrScope {
 		return "Searches artists and albums in Lidarr (MusicBrainz) · then pick and request albums."
+	}
+	if scope == onlineScope {
+		return "Your library plus songs you don't have yet (☁, via an Octo music server) · S saves one."
 	}
 	return "Searches the MPD library (part of a word is enough)."
 }

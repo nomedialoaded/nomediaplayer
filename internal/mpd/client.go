@@ -375,6 +375,62 @@ func (c *Client) Add(ctx context.Context, files ...string) error {
 	return c.simple(ctx, b.String())
 }
 
+// IsRemote reports a stream URL (an online song) rather than a library file.
+func IsRemote(file string) bool {
+	return strings.HasPrefix(file, "http://") || strings.HasPrefix(file, "https://")
+}
+
+// AddSongs appends songs in order. Library files go in one command list;
+// a stream URL is added with addid and gets the song's title, artist and
+// album as queue tags (addtagid), so the queue, MPRIS and Now Playing show
+// names instead of the URL. It returns the queue position of the first song.
+func (c *Client) AddSongs(ctx context.Context, songs ...Song) (int, error) {
+	st, err := c.Status(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var local []string
+	flush := func() error {
+		err := c.Add(ctx, local...)
+		local = nil
+		return err
+	}
+	for _, s := range songs {
+		if !IsRemote(s.File) {
+			local = append(local, s.File)
+			continue
+		}
+		if err := flush(); err != nil {
+			return 0, err
+		}
+		resp, err := c.run(ctx, "addid "+Quote(s.File))
+		if err != nil {
+			return 0, err
+		}
+		id := ""
+		for _, p := range resp {
+			if p.key == "Id" {
+				id = p.value
+			}
+		}
+		if id == "" {
+			return 0, fmt.Errorf("mpd: addid returned no id")
+		}
+		var b strings.Builder
+		b.WriteString("command_list_begin\n")
+		for _, tag := range [][2]string{{"title", s.Title}, {"artist", s.Artist}, {"album", s.Album}} {
+			if tag[1] != "" {
+				b.WriteString("addtagid " + id + " " + tag[0] + " " + Quote(tag[1]) + "\n")
+			}
+		}
+		b.WriteString("command_list_end")
+		if err := c.simple(ctx, b.String()); err != nil {
+			return 0, err
+		}
+	}
+	return st.PlaylistLength, flush()
+}
+
 // ReplaceAndPlay clears the queue, adds files and starts at index start.
 func (c *Client) ReplaceAndPlay(ctx context.Context, files []string, start int) error {
 	var b strings.Builder

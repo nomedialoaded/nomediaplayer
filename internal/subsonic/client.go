@@ -71,6 +71,10 @@ type rawSong struct {
 	Starred  string `json:"starred"`
 }
 
+// Online reports a song from outside the library (Octo's search finds songs
+// you do not have yet): it has no file path and plays as a stream.
+func (s Song) Online() bool { return s.ID != "" && s.Path == "" }
+
 func (r rawSong) song() Song {
 	return Song{ID: r.ID, Title: r.Title, Artist: r.Artist, Album: r.Album, AlbumID: r.AlbumID, Path: r.Path,
 		Track: r.Track, Disc: r.Disc, Year: r.Year, Duration: float64(r.Duration), Starred: r.Starred != ""}
@@ -119,14 +123,34 @@ type response struct {
 	} `json:"searchResult3"`
 }
 
-func (c *Client) call(ctx context.Context, endpoint string, params url.Values) (*response, error) {
+// auth is the token login every request carries (password never in clear).
+func (c *Client) auth() (url.Values, error) {
 	salt := make([]byte, 6)
 	if _, err := rand.Read(salt); err != nil {
 		return nil, err
 	}
 	s := hex.EncodeToString(salt)
 	sum := md5.Sum([]byte(c.pass + s))
-	q := url.Values{"u": {c.user}, "t": {hex.EncodeToString(sum[:])}, "s": {s}, "v": {"1.16.1"}, "c": {clientName}, "f": {"json"}}
+	return url.Values{"u": {c.user}, "t": {hex.EncodeToString(sum[:])}, "s": {s}, "v": {"1.16.1"}, "c": {clientName}}, nil
+}
+
+// StreamURL is a playable address for one song, for MPD's queue. It carries
+// the token login, so keep it local (never show or log it).
+func (c *Client) StreamURL(id string) (string, error) {
+	q, err := c.auth()
+	if err != nil {
+		return "", err
+	}
+	q.Set("id", id)
+	return c.base + "/rest/stream?" + q.Encode(), nil
+}
+
+func (c *Client) call(ctx context.Context, endpoint string, params url.Values) (*response, error) {
+	q, err := c.auth()
+	if err != nil {
+		return nil, err
+	}
+	q.Set("f", "json")
 	for k, v := range params {
 		q[k] = v
 	}

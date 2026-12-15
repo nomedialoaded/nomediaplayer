@@ -36,12 +36,14 @@ type musicState struct {
 	tracks     []mpd.Song
 	trackND    []subsonic.Song // parallel to tracks for Navidrome sources
 	nd         *ndState
+	octo       bool // navidrome_url is an Octo server: Online tab + ☁ songs
 	picker     *musicPicker
 	searching  *musicSearch
 	covers     *musicCovers
 	recent     *musicRecent
 	lyrics     *lyricsState
 	lidarr     *lidarrState
+	deemix     *deemixState
 	speakers   *speakerState
 	spotify    *spotifyState
 	flac       *flacState
@@ -139,6 +141,9 @@ func (m libraryShell) musicLoadTracks(source string) tea.Cmd {
 	}
 	if isSpeakerSource(source) {
 		return m.speakersStartPolling()
+	}
+	if isOnlineSource(source) {
+		return m.musicLoadOnline(source)
 	}
 	if isSearchSource(source) {
 		return m.musicLoadSearch(source)
@@ -287,6 +292,9 @@ func (m libraryShell) updateMusic(msg tea.Msg) (libraryShell, tea.Cmd, bool) {
 		return updated, cmd, true
 	}
 	if updated, cmd, handled := m.updateLidarr(msg); handled {
+		return updated, cmd, true
+	}
+	if updated, cmd, handled := m.updateOnline(msg); handled {
 		return updated, cmd, true
 	}
 	if updated, cmd, handled := m.updateFlac(msg); handled {
@@ -455,9 +463,11 @@ func (m libraryShell) newMusicState() *musicState {
 	cfg := m.s.config
 	ms := newMusic(cfg.MPDHost, cfg.MPDPort)
 	ms.nd = newND(cfg.NavidromeURL, cfg.NavidromeUser, cfg.NavidromePassword)
+	ms.octo = cfg.Octo
 	ms.recent = loadRecent(m.s.paths.State)
 	ms.lyrics = newLyricsState(cfg.MusicDir, m.s.paths.State, cfg.LyricsOnline)
 	ms.lidarr = newLidarrState(cfg.LidarrURL, cfg.LidarrAPIKey)
+	ms.deemix = newDeemixState(cfg.DeemixURL, cfg.DeemixARL)
 	ms.flac = newFlacState(cfg.FlacToMP3, m.s.paths.State)
 	ms.speakers = newSpeakerState(cfg.HAURL, cfg.HAToken, cfg.MAURL, cfg.MAToken)
 	return ms
@@ -546,6 +556,8 @@ func (m *libraryShell) renderMusic() {
 		}
 		if s.File == "" {
 			title = "⚠ " + title
+		} else if mpd.IsRemote(s.File) {
+			title = "☁ " + title
 		} else if ms.nd.isStarred(s) {
 			title = "★ " + title
 		}
@@ -639,7 +651,12 @@ func (m *libraryShell) renderMusicDetails() {
 	line("Year", songYear(s))
 	line("Genre", s.Genre)
 	line("Length", clock(s.Duration))
-	line("File", s.File)
+	if mpd.IsRemote(s.File) {
+		line("Source", "online (streams via the music server)")
+		b.WriteString("\n☁ Not in your library yet · S saves it (Deemix)\n")
+	} else {
+		line("File", s.File)
+	}
 	if s.File == "" {
 		b.WriteString("\nNot found in the MPD library (R updates MPD).\n")
 	}
@@ -827,6 +844,9 @@ func (m libraryShell) musicKey(msg tea.KeyPressMsg) (libraryShell, tea.Cmd, bool
 	if updated, cmd, handled := m.speakerKey(msg.String()); handled {
 		return updated, cmd, true
 	}
+	if updated, cmd, handled := m.onlineKey(msg.String()); handled {
+		return updated, cmd, true
+	}
 	if updated, cmd, handled := m.ndKey(msg.String()); handled {
 		return updated, cmd, true
 	}
@@ -858,7 +878,7 @@ func (m libraryShell) musicKey(msg tea.KeyPressMsg) (libraryShell, tea.Cmd, bool
 			// Search results: only this song, added to the queue and played
 			// (o plays its whole album instead).
 			if isSearchSource(m.music.source) {
-				return m, m.musicAddAndPlay(s.File), true
+				return m, m.musicAddAndPlaySong(s), true
 			}
 			// Play the album from this track, like an album player would;
 			// a Navidrome list plays as a whole from this track.
@@ -883,7 +903,7 @@ func (m libraryShell) musicKey(msg tea.KeyPressMsg) (libraryShell, tea.Cmd, bool
 			if !ok || !found || s.File == "" {
 				return m, nil, true
 			}
-			return m, m.musicAddAndPlay(s.File), true
+			return m, m.musicAddAndPlaySong(s), true
 		case ui.Queue:
 			item, ok := m.Model.Selected(ui.Queue)
 			if !ok {
@@ -894,7 +914,7 @@ func (m libraryShell) musicKey(msg tea.KeyPressMsg) (libraryShell, tea.Cmd, bool
 		}
 		return m, nil, false
 	case "a", "A":
-		var files []string
+		var songs []mpd.Song
 		list := ui.Episodes
 		if focus == ui.Favorites {
 			list = ui.Favorites
@@ -903,13 +923,13 @@ func (m libraryShell) musicKey(msg tea.KeyPressMsg) (libraryShell, tea.Cmd, bool
 			for _, item := range m.Model.Visible(list) {
 				if a, isAlbum := m.searchAlbumAt(item.ID); isAlbum {
 					for _, t := range a.tracks {
-						if f := m.music.tracks[t].File; f != "" {
-							files = append(files, f)
+						if t := m.music.tracks[t]; t.File != "" {
+							songs = append(songs, t)
 						}
 					}
 				}
 				if s, ok := m.musicTrack(item.ID); ok && s.File != "" {
-					files = append(files, s.File)
+					songs = append(songs, s)
 				}
 			}
 		} else if item, ok := m.Model.Selected(list); ok {
@@ -927,17 +947,17 @@ func (m libraryShell) musicKey(msg tea.KeyPressMsg) (libraryShell, tea.Cmd, bool
 				}, true
 			}
 			if s, ok := m.musicTrack(item.ID); ok && s.File != "" {
-				files = append(files, s.File)
+				songs = append(songs, s)
 			}
 		}
-		if len(files) == 0 {
+		if len(songs) == 0 {
 			return m, nil, true
 		}
-		n := len(files)
+		n := len(songs)
 		return m, func() tea.Msg {
 			ctx, cancel := context.WithTimeout(m.s.ctx, musicTimeout)
 			defer cancel()
-			err := m.music.client.Add(ctx, files...)
+			_, err := m.music.client.AddSongs(ctx, songs...)
 			return musicDone{err: err, notice: fmt.Sprintf("%d track(s) added to the queue", n)}
 		}, true
 	case "d", "delete":
@@ -1003,6 +1023,11 @@ func (m libraryShell) musicKey(msg tea.KeyPressMsg) (libraryShell, tea.Cmd, bool
 		s, ok := m.musicDetailSong()
 		if !ok || s.File == "" {
 			m.notice = "Pick a track first"
+			m.renderStatus()
+			return m, nil, true
+		}
+		if mpd.IsRemote(s.File) {
+			m.notice = "☁ Online track: its album is not in your library (S saves the track)"
 			m.renderStatus()
 			return m, nil, true
 		}
@@ -1077,6 +1102,21 @@ func musicModes(st mpd.Status) string {
 		parts = append(parts, "stop after track")
 	}
 	return strings.Join(parts, " · ")
+}
+
+// musicAddAndPlaySong appends one song (a library file or an online
+// stream with its tags) and plays it right away.
+func (m libraryShell) musicAddAndPlaySong(s mpd.Song) tea.Cmd {
+	if !mpd.IsRemote(s.File) {
+		return m.musicAddAndPlay(s.File)
+	}
+	return m.musicDo("Adding…", true, func(ctx context.Context, c *mpd.Client) error {
+		pos, err := c.AddSongs(ctx, s)
+		if err != nil {
+			return err
+		}
+		return c.PlayPos(ctx, pos)
+	})
 }
 
 // musicAddAndPlay appends one song to the MPD queue and plays it right away.

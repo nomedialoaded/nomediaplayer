@@ -6,6 +6,20 @@ nomediaplayer is a fork of [podmutt](https://github.com/susamn/podmutt)
 
 ## v1.3 — 2026-11-26
 
+### Online music (Octo)
+- **Search online**: with `navidrome_url` pointing at an
+  [Octo](https://github.com/winters27/octo) server and `octo = true` (asked
+  in the setup after Navidrome; off by default, so plain Navidrome users see
+  no change), the music search (`/`) has an **Online** tab: your library plus songs you don't have yet, marked
+  ☁. A ☁ song plays as a stream in MPD with its title, artist and album in
+  the queue, the player bar and the media controls.
+- **S saves a ☁ song** to the library: Deezer's public search finds the
+  track, a Deemix server (`deemix_url`) downloads it into the music folder at
+  its own quality, and MPD rescans after 20 s. The Deezer ARL is read from
+  Lidarr's Deemix plugin (or `deemix_arl`) and never shown.
+- Favourite (`b`/`B`), playlist (`p`) and whole album (`o`) need the file:
+  on a ☁ song they say to save it first. No cover for ☁ songs yet.
+
 ### Media keys
 - **Music in the media controls**: the desktop media keys and "now playing"
   (MPRIS on Linux, Now Playing on macOS) now follow music as well as
