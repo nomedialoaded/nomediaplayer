@@ -31,7 +31,7 @@ podcast_index_secret = ""      # by e-mail from https://api.podcastindex.org/
 navidrome_url = ""             # e.g. "http://navidrome.lan:4533"
 navidrome_user = ""
 navidrome_password = ""
-octo = false                   # true = navidrome_url is an Octo server: Online search tab + ☁ songs
+octo = false                   # true = navidrome_url is an Octo server: Online search tab, ☁ songs, y = radio
 
 # --- Lidarr (request artists/albums, follow downloads) ---
 lidarr_url = ""                # e.g. "http://lidarr.lan:8686"

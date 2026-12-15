@@ -44,6 +44,7 @@ type musicState struct {
 	lyrics     *lyricsState
 	lidarr     *lidarrState
 	deemix     *deemixState
+	radio      *radioState
 	speakers   *speakerState
 	spotify    *spotifyState
 	flac       *flacState
@@ -294,6 +295,9 @@ func (m libraryShell) updateMusic(msg tea.Msg) (libraryShell, tea.Cmd, bool) {
 	if updated, cmd, handled := m.updateLidarr(msg); handled {
 		return updated, cmd, true
 	}
+	if updated, cmd, handled := m.updateRadio(msg); handled {
+		return updated, cmd, true
+	}
 	if updated, cmd, handled := m.updateOnline(msg); handled {
 		return updated, cmd, true
 	}
@@ -365,7 +369,7 @@ func (m libraryShell) updateMusic(msg tea.Msg) (libraryShell, tea.Cmd, bool) {
 		if m.music.active {
 			m.renderMusic()
 		}
-		return m, tea.Batch(cmd, lyricsCmd), true
+		return m, tea.Batch(cmd, lyricsCmd, m.radioTopUp(false)), true
 	case musicStartup:
 		if m.music.active {
 			return m, nil, true
@@ -653,7 +657,7 @@ func (m *libraryShell) renderMusicDetails() {
 	line("Length", clock(s.Duration))
 	if mpd.IsRemote(s.File) {
 		line("Source", "online (streams via the music server)")
-		b.WriteString("\n☁ Not in your library yet · S saves it (Deemix)\n")
+		b.WriteString("\n☁ Not in your library yet · S saves the song or its album\n")
 	} else {
 		line("File", s.File)
 	}
@@ -741,7 +745,7 @@ func (ms *musicState) player() ui.Player {
 	if p.Status == "" {
 		p.Status = "stopped"
 	}
-	p.Modes = musicModes(st)
+	p.Modes = strings.Join(nonEmpty(musicModes(st), ms.radioLabel()), " · ")
 	if ms.hasCurrent {
 		p.HasCurrent = true
 		p.Title = "♪ " + songTitle(ms.current)
@@ -1027,7 +1031,7 @@ func (m libraryShell) musicKey(msg tea.KeyPressMsg) (libraryShell, tea.Cmd, bool
 			return m, nil, true
 		}
 		if mpd.IsRemote(s.File) {
-			m.notice = "☁ Online track: its album is not in your library (S saves the track)"
+			m.notice = "☁ Online track: its album is not in your library (S saves the track or the album)"
 			m.renderStatus()
 			return m, nil, true
 		}
@@ -1058,6 +1062,9 @@ func (m libraryShell) musicKey(msg tea.KeyPressMsg) (libraryShell, tea.Cmd, bool
 		return m, m.musicDo("Play mode…", false, func(ctx context.Context, c *mpd.Client) error {
 			return c.SetModes(ctx, random, repeat, single)
 		}), true
+	case "y":
+		updated, cmd := m.toggleRadio()
+		return updated, cmd, true
 	case "w":
 		return m.toggleSearchAlbums(), nil, true
 	case "t", "T":

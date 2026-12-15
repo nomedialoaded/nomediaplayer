@@ -216,7 +216,7 @@ func searchExplain(scope int) string {
 		return "Searches artists and albums in Lidarr (MusicBrainz) · then pick and request albums."
 	}
 	if scope == onlineScope {
-		return "Your library plus songs you don't have yet (☁, via an Octo music server) · S saves one."
+		return "Your library plus songs you don't have yet (☁, via an Octo music server) · S saves the song or its album."
 	}
 	return "Searches the MPD library (part of a word is enough)."
 }

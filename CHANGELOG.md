@@ -17,6 +17,16 @@ nomediaplayer is a fork of [podmutt](https://github.com/susamn/podmutt)
   track, a Deemix server (`deemix_url`) downloads it into the music folder at
   its own quality, and MPD rescans after 20 s. The Deezer ARL is read from
   Lidarr's Deemix plugin (or `deemix_arl`) and never shown.
+- **S asks what to save**: just this song (Deemix), or the album it is on.
+  With Lidarr the album (or the song's single) is requested there, as with
+  Spotify links (artist added if needed, your folder names kept); without
+  Lidarr, or when Lidarr knows no release, Deemix fetches the whole Deezer
+  album. Works with only Deemix or only Lidarr set up.
+- **Radio (`y`)**: similar songs keep the queue going. When at most one
+  song is left, Octo's `getSimilarSongs` for the song that plays adds five
+  more: your own songs as files, others as ☁ streams (S saves one while it
+  plays). One artist at a time where possible, nothing twice; `📻 radio`
+  shows next to shuffle/repeat. Off until `y`; only with `octo = true`.
 - Favourite (`b`/`B`), playlist (`p`) and whole album (`o`) need the file:
   on a ☁ song they say to save it first. No cover for ☁ songs yet.
 

@@ -188,7 +188,8 @@ On the first start a setup wizard asks:
    folder. Both are tested right away.
 2. **Navidrome**: yes or no. If yes, the URL, user name and password, and
    whether the server is [Octo](https://github.com/winters27/octo) (only
-   then the search gets an **Online** tab; plain Navidrome: answer no).
+   then the search gets an **Online** tab and `y` starts a radio of similar
+   songs; plain Navidrome: answer no).
 3. **Lidarr**: yes or no. If yes, the URL and API key, and whether FLAC
    imports should become MP3 (see below).
 4. **Speakers**: yes or no. If yes, the Home Assistant URL and token, plus an

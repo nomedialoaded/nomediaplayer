@@ -31,11 +31,20 @@ type Track struct {
 	Title    string
 	Artist   string
 	Album    string
+	AlbumID  int64
 	Duration int
 }
 
 // Link is the Deezer address Deemix downloads.
 func (t Track) Link() string { return "https://www.deezer.com/track/" + strconv.FormatInt(t.ID, 10) }
+
+// AlbumLink is the Deezer address of the track's whole album ("" = unknown).
+func (t Track) AlbumLink() string {
+	if t.AlbumID <= 0 {
+		return ""
+	}
+	return "https://www.deezer.com/album/" + strconv.FormatInt(t.AlbumID, 10)
+}
 
 type Client struct {
 	base      string
@@ -104,6 +113,7 @@ func (c *Client) search(ctx context.Context, q string) ([]Track, error) {
 				Name string `json:"name"`
 			} `json:"artist"`
 			Album struct {
+				ID    int64  `json:"id"`
 				Title string `json:"title"`
 			} `json:"album"`
 		} `json:"data"`
@@ -119,7 +129,7 @@ func (c *Client) search(ctx context.Context, q string) ([]Track, error) {
 	}
 	out := make([]Track, 0, len(body.Data))
 	for _, d := range body.Data {
-		out = append(out, Track{ID: d.ID, Title: d.Title, Artist: d.Artist.Name, Album: d.Album.Title, Duration: d.Duration})
+		out = append(out, Track{ID: d.ID, Title: d.Title, Artist: d.Artist.Name, Album: d.Album.Title, AlbumID: d.Album.ID, Duration: d.Duration})
 	}
 	return out, nil
 }
@@ -200,6 +210,20 @@ var ErrLogin = errors.New("Deemix could not log in to Deezer (ARL expired? set a
 // Queue logs in with arl in a fresh session and puts the track in the Deemix
 // download queue; Deemix uses its own bitrate and folder settings.
 func (c *Client) Queue(ctx context.Context, arl string, t Track) error {
+	return c.QueueLink(ctx, arl, t.Link())
+}
+
+// QueueAlbum queues the track's whole album (same login as Queue).
+func (c *Client) QueueAlbum(ctx context.Context, arl string, t Track) error {
+	link := t.AlbumLink()
+	if link == "" {
+		return errors.New("Deezer did not say which album this track is on")
+	}
+	return c.QueueLink(ctx, arl, link)
+}
+
+// QueueLink queues a Deezer track or album address.
+func (c *Client) QueueLink(ctx context.Context, arl, link string) error {
 	if strings.TrimSpace(arl) == "" {
 		return errors.New("no Deezer ARL (Lidarr's Deemix settings or deemix_arl)")
 	}
@@ -222,7 +246,7 @@ func (c *Client) Queue(ctx context.Context, arl string, t Track) error {
 	if login.Status != loginSuccess && login.Status != loginAlreadyLogged && login.Status != loginForced {
 		return ErrLogin
 	}
-	data, err = c.post(ctx, &hc, http.MethodPost, "/api/addToQueue", map[string]any{"url": t.Link(), "bitrate": nil})
+	data, err = c.post(ctx, &hc, http.MethodPost, "/api/addToQueue", map[string]any{"url": link, "bitrate": nil})
 	if err != nil {
 		return err
 	}
@@ -237,7 +261,7 @@ func (c *Client) Queue(ctx context.Context, arl string, t Track) error {
 		if added.ErrID == "NotLoggedIn" {
 			return ErrLogin
 		}
-		return fmt.Errorf("Deemix refused the track (%s)", added.ErrID)
+		return fmt.Errorf("Deemix refused it (%s)", added.ErrID)
 	}
 	return nil
 }

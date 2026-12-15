@@ -132,7 +132,8 @@ var helpPages = []helpPage{
 		}},
 		{"Online  (/ → Online tab, navidrome_url = Octo)", [][2]string{
 			{"☁", "Not in your library yet: plays as a stream"},
-			{"S", "Save ☁ to the library (Deemix, deemix_url)"},
+			{"S", "Save ☁: just the song or its album (Deemix / Lidarr)"},
+			{"y", "📻 Radio on/off: similar songs keep the queue going"},
 		}},
 	}},
 	{"Podcasts", []helpSection{

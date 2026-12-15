@@ -9,12 +9,16 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/nomedialoaded/nomediaplayer/internal/lidarr"
 	"github.com/nomedialoaded/nomediaplayer/internal/mpd"
 	"github.com/nomedialoaded/nomediaplayer/internal/subsonic"
 	"github.com/nomedialoaded/nomediaplayer/internal/ui"
 )
 
-const testStream = "http://octo.lan:5274/rest/stream?id=o1&t=x"
+const (
+	testStreamBase = "http://octo.lan:5274"
+	testStream     = testStreamBase + "/rest/stream?id=o1&t=x"
+)
 
 func onlineShell(t *testing.T) libraryShell {
 	t.Helper()
@@ -104,11 +108,11 @@ func TestOnlineTracksMarkedAndGuarded(t *testing.T) {
 
 func TestOnlineSaveQueuesInDeemix(t *testing.T) {
 	arl := strings.Repeat("0f", 96)
-	var queued string
+	var queued []string
 	deemixSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/search":
-			w.Write([]byte(`{"data":[{"id":5,"title":"Nix Voor Jou","duration":249,"artist":{"name":"Doe Maar"},"album":{"title":"Skunk"}}]}`))
+			w.Write([]byte(`{"data":[{"id":5,"title":"Nix Voor Jou","duration":249,"artist":{"name":"Doe Maar"},"album":{"id":77,"title":"Skunk"}}]}`))
 		case "/api/connect":
 			w.Write([]byte(`{}`))
 		case "/api/loginArl":
@@ -116,7 +120,8 @@ func TestOnlineSaveQueuesInDeemix(t *testing.T) {
 		case "/api/addToQueue":
 			var in map[string]any
 			json.NewDecoder(r.Body).Decode(&in)
-			queued, _ = in["url"].(string)
+			u, _ := in["url"].(string)
+			queued = append(queued, u)
 			w.Write([]byte(`{"result":true}`))
 		}
 	}))
@@ -124,27 +129,84 @@ func TestOnlineSaveQueuesInDeemix(t *testing.T) {
 	m := onlineShell(t)
 	m.music.deemix = newDeemixState(deemixSrv.URL, arl)
 	m.music.deemix.client.DeezerAPI = deemixSrv.URL
+	m.music.tracks[1].Album = "Skunk"
 	m.s.ctx = context.Background()
 	m = selectTrack(m, 1)
+
+	// S opens the choice: just the song, or (without Lidarr) the album.
 	updated, cmd, _ := m.onlineKey("S")
-	if cmd == nil || !strings.Contains(updated.notice, "Saving") {
-		t.Fatal("S starts saving", updated.notice)
+	pk := updated.music.spotify.pick
+	if cmd != nil || pk == nil || len(pk.options) != 2 ||
+		!strings.Contains(pk.options[0].label, "Just this song") || !strings.Contains(pk.options[1].label, "Whole album «Skunk»") {
+		t.Fatalf("choice dialog: %+v", pk)
+	}
+	if !strings.Contains(pk.heading, "Nix Voor Jou") {
+		t.Fatal(pk.heading)
+	}
+	songPick, cmd := updated.spotifyPickKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil || !strings.Contains(songPick.notice, "Saving") || songPick.music.spotify.pick != nil {
+		t.Fatal("Enter saves the song", songPick.notice)
 	}
 	msg := cmd()
 	saved, ok := msg.(musicSaved)
-	if !ok || saved.err != nil || queued != "https://www.deezer.com/track/5" {
+	if !ok || saved.err != nil || saved.album || len(queued) != 1 || queued[0] != "https://www.deezer.com/track/5" {
 		t.Fatalf("saved %+v queued %q", msg, queued)
 	}
-	after, tick, _ := updated.updateOnline(saved)
+	after, tick, _ := songPick.updateOnline(saved)
 	if tick == nil || !strings.Contains(after.notice, "downloading") {
 		t.Fatal("notice + rescan tick", after.notice)
 	}
+
+	// Again, the album this time.
+	updated, _, _ = m.onlineKey("S")
+	updated, _ = updated.spotifyPickKey(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	albumPick, cmd := updated.spotifyPickKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil || !strings.Contains(albumPick.notice, "album Skunk") {
+		t.Fatal("Enter saves the album", albumPick.notice)
+	}
+	saved, _ = cmd().(musicSaved)
+	if saved.err != nil || !saved.album || len(queued) != 2 || queued[1] != "https://www.deezer.com/album/77" {
+		t.Fatalf("album: %+v queued %q", saved, queued)
+	}
+	after, _, _ = albumPick.updateOnline(saved)
+	if !strings.Contains(after.notice, "Album \"Skunk\"") {
+		t.Fatal(after.notice)
+	}
+
 	failed, _, _ := updated.updateOnline(musicSaved{title: "x", err: context.DeadlineExceeded})
 	if !strings.Contains(failed.notice, "failed") {
 		t.Fatal(failed.notice)
 	}
 	if _, cmd, handled := updated.updateOnline(musicSavedRescan{}); !handled || cmd == nil {
 		t.Fatal("rescan updates MPD")
+	}
+}
+
+func TestOnlineSaveWithLidarrOffersReleases(t *testing.T) {
+	m := onlineShell(t)
+	m.music.tracks[1].Album = "Skunk"
+	m = selectTrack(m, 1)
+	m.music.deemix = newDeemixState("http://deemix.lan:6595", "x")
+	hit := lidarr.AlbumHit{}
+	hit.Album.Title, hit.Album.Type, hit.Album.ForeignID = "Skunk", "Album", "f1"
+	hit.Artist.Name = "Doe Maar"
+	m.showOnlineSave(onlineSaveFound{song: m.music.tracks[1], hits: []lidarr.AlbumHit{hit}})
+	pk := m.music.spotify.pick
+	if pk == nil || len(pk.options) != 2 || pk.options[0].save == nil || pk.options[1].hit == nil {
+		t.Fatalf("song via Deemix + album via Lidarr: %+v", pk)
+	}
+	// Without Deemix only Lidarr's releases are offered.
+	m.music.spotify.pick = nil
+	m.music.deemix = nil
+	m.showOnlineSave(onlineSaveFound{song: m.music.tracks[1], hits: []lidarr.AlbumHit{hit}})
+	if pk := m.music.spotify.pick; pk == nil || len(pk.options) != 1 || pk.options[0].hit == nil {
+		t.Fatalf("Lidarr only: %+v", pk)
+	}
+	// Neither: S says what to set up.
+	m.music.spotify.pick = nil
+	m.music.lidarr = nil
+	if updated, _, _ := m.onlineKey("S"); updated.music.spotify.pick != nil || !strings.Contains(updated.notice, "deemix_url") {
+		t.Fatal(updated.notice)
 	}
 }
 

@@ -39,6 +39,8 @@ type spotifyPick struct {
 	info    spotifylink.Info
 	options []spotifyOption
 	index   int
+	heading string // "" = spotifyHeading(info)
+	hint    string // "" = the Spotify hint
 }
 
 type spotifyOption struct {
@@ -47,6 +49,7 @@ type spotifyOption struct {
 	album []string // MPD files: play the whole album
 	queue string   // MPD file: add to the queue
 	hit   *lidarr.AlbumHit
+	save  *onlineSave // a ☁ song (or its album) through Deemix
 }
 
 type spotifyFound struct {
@@ -316,9 +319,15 @@ func (m *libraryShell) renderSpotifyPick() {
 		}
 		b.WriteString(marker + o.label + "\n")
 	}
-	m.Model = m.Model.WithDialog(&ui.Dialog{Title: spotifyHeading(pk.info), Body: strings.TrimRight(b.String(), "\n"),
-		TruncateBody: true, Scrollable: true, Scroll: max(0, pk.index-8),
-		Hint: "j/k choose · Enter run · Esc cancel · Lidarr fetches whole releases, not single tracks"})
+	title, hint := pk.heading, pk.hint
+	if title == "" {
+		title = spotifyHeading(pk.info)
+	}
+	if hint == "" {
+		hint = "j/k choose · Enter run · Esc cancel · Lidarr fetches whole releases, not single tracks"
+	}
+	m.Model = m.Model.WithDialog(&ui.Dialog{Title: title, Body: strings.TrimRight(b.String(), "\n"),
+		TruncateBody: true, Scrollable: true, Scroll: max(0, pk.index-8), Hint: hint})
 }
 
 func (m libraryShell) spotifyPickKey(msg tea.KeyPressMsg) (libraryShell, tea.Cmd) {
@@ -339,6 +348,14 @@ func (m libraryShell) spotifyPickKey(msg tea.KeyPressMsg) (libraryShell, tea.Cmd
 		st.pick = nil
 		m.renderSpotifyPick()
 		switch {
+		case o.save != nil:
+			what := songTitle(o.save.song)
+			if o.save.album && o.save.song.Album != "" {
+				what = "album " + o.save.song.Album
+			}
+			m.notice = fmt.Sprintf("⬇ Saving %q…", what)
+			m.renderStatus()
+			return m, m.saveOnline(*o.save)
 		case len(o.album) > 0:
 			files := o.album
 			m.notice = "Album from your library: " + pk.info.Title

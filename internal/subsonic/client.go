@@ -121,6 +121,9 @@ type response struct {
 	SearchResult3 *struct {
 		Song []rawSong `json:"song"`
 	} `json:"searchResult3"`
+	SimilarSongs *struct {
+		Song []rawSong `json:"song"`
+	} `json:"similarSongs"`
 }
 
 // auth is the token login every request carries (password never in clear).
@@ -267,6 +270,20 @@ func (c *Client) SearchSongs(ctx context.Context, query string, count int) ([]So
 		return nil, nil
 	}
 	return songs(r.SearchResult3.Song), nil
+}
+
+// SimilarSongs asks for songs like this one (getSimilarSongs). Navidrome
+// answers from its agents (Last.fm); Octo also returns songs outside the
+// library (no path). Used for the radio.
+func (c *Client) SimilarSongs(ctx context.Context, id string, count int) ([]Song, error) {
+	r, err := c.call(ctx, "getSimilarSongs", url.Values{"id": {id}, "count": {strconv.Itoa(count)}})
+	if err != nil {
+		return nil, err
+	}
+	if r.SimilarSongs == nil {
+		return nil, nil
+	}
+	return songs(r.SimilarSongs.Song), nil
 }
 
 // CreatePlaylist makes a new playlist with the given songs (may be empty).
