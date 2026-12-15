@@ -24,6 +24,9 @@ type Song struct {
 	Track, Disc                                          int
 	Duration                                             float64
 	Pos, ID                                              int
+	// Added: when MPD first saw the file (MPD 0.24+), else its modification
+	// time; RFC 3339, only filled by RecentlyAdded.
+	Added string
 }
 
 // Status mirrors the fields of MPD's status command that the UI uses.
@@ -220,6 +223,12 @@ func parseSongs(resp []pair) []Song {
 		case "Time":
 			if cur.Duration == 0 {
 				cur.Duration, _ = strconv.ParseFloat(p.value, 64)
+			}
+		case "Added":
+			cur.Added = p.value
+		case "Last-Modified":
+			if cur.Added == "" {
+				cur.Added = p.value
 			}
 		case "Pos":
 			cur.Pos, _ = strconv.Atoi(p.value)
@@ -483,6 +492,21 @@ func (c *Client) FindTags(ctx context.Context, pairs ...string) ([]Song, error) 
 		b.WriteString(" " + pairs[i] + " " + Quote(pairs[i+1]))
 	}
 	resp, err := c.run(ctx, b.String())
+	if err != nil {
+		return nil, err
+	}
+	return parseSongs(resp), nil
+}
+
+// RecentlyAdded lists songs added since a moment, newest first: by MPD's
+// "added" time (0.24+), on older MPD by file modification time.
+func (c *Client) RecentlyAdded(ctx context.Context, since time.Time, limit int) ([]Song, error) {
+	at := since.UTC().Format(time.RFC3339)
+	window := " window 0:" + strconv.Itoa(limit)
+	resp, err := c.run(ctx, "find "+Quote(`(added-since "`+at+`")`)+" sort -Added"+window)
+	if err != nil && ctx.Err() == nil {
+		resp, err = c.run(ctx, "find "+Quote(`(modified-since "`+at+`")`)+" sort -Last-Modified"+window)
+	}
 	if err != nil {
 		return nil, err
 	}

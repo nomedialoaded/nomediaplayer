@@ -59,6 +59,19 @@ func (nd *ndState) isStarred(s mpd.Song) bool {
 }
 
 // isStarredAlbum matches an MPD album to a Navidrome favorite by name/artist.
+// isStarredAlbumID: the Navidrome album is among the favourite albums.
+func (nd *ndState) isStarredAlbumID(id string) bool {
+	if nd == nil {
+		return false
+	}
+	for _, a := range nd.albums {
+		if a.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func (nd *ndState) isStarredAlbum(album, artist string) bool {
 	if nd == nil {
 		return false
@@ -472,7 +485,11 @@ func (m libraryShell) ndKey(key string) (libraryShell, tea.Cmd, bool) {
 		if m.Model.Focus() == ui.Podcasts {
 			if item, ok := m.Model.Selected(ui.Podcasts); ok && strings.HasPrefix(item.ID, ndAlbumPfx) {
 				id := strings.TrimPrefix(item.ID, ndAlbumPfx)
+				star := !m.music.nd.isStarredAlbumID(id) // New view: either way
 				return m, m.ndDo("Updating favourite album…", false, func(ctx context.Context, c *subsonic.Client) (string, error) {
+					if star {
+						return "★ Album is a favourite", c.StarAlbum(ctx, id, true)
+					}
 					return "Album is no longer a favourite", c.StarAlbum(ctx, id, false)
 				}), true
 			}

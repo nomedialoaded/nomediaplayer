@@ -6,6 +6,15 @@ nomediaplayer is a fork of [podmutt](https://github.com/susamn/podmutt)
 
 ## v1.3 — 2026-11-26
 
+### New albums
+- **Column 1 has a view New** (second, after Artists; `t`): the 50 albums
+  that came into the library last, newest first, with when they arrived
+  (a time today, a weekday this week, else the date). Enter opens the album
+  as usual; `B` toggles it as a favourite. From Navidrome's "newest" list
+  when Navidrome is set up, else from MPD's added time (MPD 0.24+; older
+  MPD: file time); a day with a database rebuild is left out. Refreshed
+  each time you open the view.
+
 ### Online music (Octo)
 - **Search online**: with `navidrome_url` pointing at an
   [Octo](https://github.com/winters27/octo) server and `octo = true` (asked

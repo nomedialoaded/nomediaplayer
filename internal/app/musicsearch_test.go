@@ -90,6 +90,10 @@ func TestLibraryViewsSwitchWithT(t *testing.T) {
 	}
 	m.renderMusic()
 	m, _, _ = m.musicKey(tea.KeyPressMsg{Code: 't', Text: "t"})
+	if m.music.libView != viewNew {
+		t.Fatal("t: New comes second", m.music.libView)
+	}
+	m, _, _ = m.musicKey(tea.KeyPressMsg{Code: 't', Text: "t"})
 	col := m.Model.Visible(ui.Podcasts)
 	if m.music.libView != viewAlbums || len(col) != 2 || !strings.HasPrefix(col[0].Title, "★ Continuum") {
 		t.Fatal("albums view", col)
@@ -97,6 +101,7 @@ func TestLibraryViewsSwitchWithT(t *testing.T) {
 	if sel, _ := m.Model.Selected(ui.Podcasts); m.music.source != sel.ID {
 		t.Fatal("first album selected and loading", m.music.source)
 	}
+	m, _, _ = m.musicKey(tea.KeyPressMsg{Code: 'T', Text: "T"})
 	m, _, _ = m.musicKey(tea.KeyPressMsg{Code: 'T', Text: "T"})
 	m, _, _ = m.musicKey(tea.KeyPressMsg{Code: 'T', Text: "T"})
 	// Lidarr and speakers are not set up here, so T wraps to Favourites.

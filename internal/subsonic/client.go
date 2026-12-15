@@ -36,6 +36,7 @@ type Playlist struct {
 type Album struct {
 	ID, Name, Artist string
 	SongCount        int
+	Created          time.Time // when the server first saw it (newest list)
 }
 
 type Client struct {
@@ -118,6 +119,15 @@ type response struct {
 	Album *struct {
 		Song []rawSong `json:"song"`
 	} `json:"album"`
+	AlbumList2 *struct {
+		Album []struct {
+			ID        string `json:"id"`
+			Name      string `json:"name"`
+			Artist    string `json:"artist"`
+			SongCount int    `json:"songCount"`
+			Created   string `json:"created"`
+		} `json:"album"`
+	} `json:"albumList2"`
 	SearchResult3 *struct {
 		Song []rawSong `json:"song"`
 	} `json:"searchResult3"`
@@ -236,6 +246,24 @@ func (c *Client) Starred(ctx context.Context) ([]Album, []Song, error) {
 		albums = append(albums, Album{ID: a.ID, Name: a.Name, Artist: a.Artist, SongCount: a.SongCount})
 	}
 	return albums, songs(r.Starred2.Song), nil
+}
+
+// NewestAlbums: the albums the server added last (getAlbumList2 newest),
+// newest first, with the date it first scanned them.
+func (c *Client) NewestAlbums(ctx context.Context, size int) ([]Album, error) {
+	r, err := c.call(ctx, "getAlbumList2", url.Values{"type": {"newest"}, "size": {strconv.Itoa(size)}})
+	if err != nil {
+		return nil, err
+	}
+	if r.AlbumList2 == nil {
+		return nil, nil
+	}
+	var albums []Album
+	for _, a := range r.AlbumList2.Album {
+		created, _ := time.Parse(time.RFC3339, a.Created)
+		albums = append(albums, Album{ID: a.ID, Name: a.Name, Artist: a.Artist, SongCount: a.SongCount, Created: created})
+	}
+	return albums, nil
 }
 
 func (c *Client) Album(ctx context.Context, id string) ([]Song, error) {

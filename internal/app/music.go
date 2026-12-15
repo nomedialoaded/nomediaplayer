@@ -45,6 +45,7 @@ type musicState struct {
 	lidarr     *lidarrState
 	deemix     *deemixState
 	radio      *radioState
+	newest     *newState
 	speakers   *speakerState
 	spotify    *spotifyState
 	flac       *flacState
@@ -293,6 +294,9 @@ func (m libraryShell) updateMusic(msg tea.Msg) (libraryShell, tea.Cmd, bool) {
 		return updated, cmd, true
 	}
 	if updated, cmd, handled := m.updateLidarr(msg); handled {
+		return updated, cmd, true
+	}
+	if updated, cmd, handled := m.updateNew(msg); handled {
 		return updated, cmd, true
 	}
 	if updated, cmd, handled := m.updateRadio(msg); handled {
@@ -707,6 +711,9 @@ func (ms *musicState) sourceLabel() string {
 			if ndAlbumPfx+a.ID == ms.source {
 				return "★ " + a.Name
 			}
+		}
+		if name, ok := ms.newName(ms.source); ok {
+			return name
 		}
 	case strings.HasPrefix(ms.source, ndPlaylistPf) && ms.nd != nil:
 		return "≡ " + ms.nd.playlistName(strings.TrimPrefix(ms.source, ndPlaylistPf))

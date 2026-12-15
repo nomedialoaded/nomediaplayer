@@ -68,9 +68,10 @@ var helpPages = []helpPage{
 	{"Music", []helpSection{
 		{"Column 1", [][2]string{
 			{"t  T", "Next / previous view:"},
-			{"", "Artists · Albums · Genres ·"},
+			{"", "Artists · New · Albums · Genres ·"},
 			{"", "Playlists ≡ · Favourites ★"},
 			{"⌕", "Last search, always on top"},
+			{"New", "Albums added last, with the day"},
 			{"Enter", "Show tracks"},
 			{"R", "Update library + Navidrome"},
 		}},

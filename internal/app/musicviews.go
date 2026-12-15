@@ -1,7 +1,8 @@
 package app
 
 // nml: the Library column in the Music view shows one kind of list at a time
-// (t / T): Artiesten, Albums, Genres, Playlists, Favorieten. The last search
+// (t / T): Artists, New (last added albums), Albums, Genres, Playlists,
+// Favourites. The last search
 // (⌕) stays on top in every view.
 
 import (
@@ -17,6 +18,7 @@ import (
 
 const (
 	viewArtists = iota
+	viewNew
 	viewAlbums
 	viewGenres
 	viewPlaylists
@@ -25,7 +27,7 @@ const (
 	viewSpeakers
 )
 
-var libViewNames = []string{"Artists", "Albums", "Genres", "Playlists", "Favourites", "Lidarr", "Speakers"}
+var libViewNames = []string{"Artists", "New", "Albums", "Genres", "Playlists", "Favourites", "Lidarr", "Speakers"}
 
 const (
 	albumPrefix = "album:"
@@ -135,6 +137,8 @@ func (m libraryShell) musicLoadGenre(source string) tea.Cmd {
 func (ms *musicState) libraryItems() []ui.Item {
 	items := ms.searchItem()
 	switch ms.libView {
+	case viewNew:
+		items = append(items, ms.newItems()...)
 	case viewAlbums:
 		for _, a := range ms.albums {
 			title := a.Album
@@ -222,6 +226,9 @@ func (m libraryShell) switchLibView(step int) (libraryShell, tea.Cmd) {
 	m.renderStatus()
 	if ms.libView == viewSpeakers {
 		return m, tea.Batch(m.musicSyncSelection(), m.speakersStartPolling())
+	}
+	if ms.libView == viewNew {
+		return m, tea.Batch(m.musicSyncSelection(), m.musicLoadNew()) // always fresh
 	}
 	return m, m.musicSyncSelection()
 }
