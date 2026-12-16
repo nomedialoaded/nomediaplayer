@@ -60,12 +60,14 @@ type musicState struct {
 	lastSearch  *searchResult
 	// searchByAlbum: search results in column 2 grouped per album (w).
 	searchByAlbum bool
-	queue         []mpd.Song
-	status        mpd.Status
-	current       mpd.Song
-	hasCurrent    bool
-	clockAt       time.Time
-	err           string
+	// onlineAlbums: the albums a ☁ song is on (Deezer), per artist+title.
+	onlineAlbums map[string]*onlineAlbumsEntry
+	queue        []mpd.Song
+	status       mpd.Status
+	current      mpd.Song
+	hasCurrent   bool
+	clockAt      time.Time
+	err          string
 	// routeMPD is read by the transport callback (UI thread) to decide whether
 	// Space/seek/volume go to MPD or to the podcast engine.
 	routeMPD bool
@@ -350,7 +352,7 @@ func (m libraryShell) updateMusic(msg tea.Msg) (libraryShell, tea.Cmd, bool) {
 			r.count = len(msg.tracks)
 		}
 		m.renderMusic()
-		return m, nil, true
+		return m, m.onlineAlbumsSync(), true
 	case musicStatus:
 		if msg.err != nil {
 			m.music.err = "MPD: " + msg.err.Error()
@@ -661,7 +663,8 @@ func (m *libraryShell) renderMusicDetails() {
 	line("Length", clock(s.Duration))
 	if mpd.IsRemote(s.File) {
 		line("Source", "online (streams via the music server)")
-		b.WriteString("\n☁ Not in your library yet · S saves the song or its album\n")
+		b.WriteString(m.music.onlineAlbumsText(s))
+		b.WriteString("\n☁ Not in your library yet · S saves the song or an album\n")
 	} else {
 		line("File", s.File)
 	}
@@ -1098,7 +1101,7 @@ func (m libraryShell) musicDelegate(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.shell = updated.(shell)
 	sync := m.musicSyncSelection()
 	m.renderMusicDetails()
-	return m, tea.Batch(cmd, sync, m.lidarrTracksSync())
+	return m, tea.Batch(cmd, sync, m.lidarrTracksSync(), m.onlineAlbumsSync())
 }
 
 // musicModes names the active MPD play modes for the player title.

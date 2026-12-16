@@ -16,8 +16,11 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -300,3 +303,199 @@ func hostOf(base string) string {
 	}
 	return base
 }
+
+// Album is one Deezer album a song appears on.
+type Album struct {
+	ID     int64
+	Title  string
+	Type   string // album, single, ep, compile (Deezer's record_type)
+	Year   string
+	Tracks int
+	Live   bool
+}
+
+// Link is the Deezer address Deemix downloads for the whole album.
+func (a Album) Link() string { return "https://www.deezer.com/album/" + strconv.FormatInt(a.ID, 10) }
+
+// Kind is a short label: album, single, EP, compilation or live.
+func (a Album) Kind() string {
+	switch {
+	case a.Live:
+		return "live"
+	case a.Type == "compile":
+		return "compilation"
+	case a.Type == "ep":
+		return "EP"
+	case a.Type == "":
+		return "album"
+	}
+	return a.Type
+}
+
+func (a Album) rank() int {
+	switch {
+	case a.Live:
+		return 3
+	case a.Type == "compile":
+		return 2
+	case a.Type == "single" || a.Type == "ep":
+		return 1
+	}
+	return 0
+}
+
+var liveWord = regexp.MustCompile(`(?i)\blive\b`)
+
+// AlbumsFor lists the albums a song appears on by the same artist (covers by
+// others and karaoke left out), at most limit: studio albums first, then
+// singles and EPs, compilations, live; oldest first within each. Type, year
+// and track count come from one album lookup each; a failed lookup keeps the
+// album with what the search said.
+func (c *Client) AlbumsFor(ctx context.Context, artist, title string, limit int) ([]Album, error) {
+	if strings.TrimSpace(title) == "" {
+		return nil, errors.New("track without a title")
+	}
+	hits, err := c.search(ctx, strings.TrimSpace(artist+" "+title))
+	if err != nil {
+		return nil, err
+	}
+	wantTitle, wantArtist := norm(stripSuffix(title)), norm(artist)
+	seen := map[int64]bool{}
+	var out []Album
+	for _, h := range hits {
+		if h.AlbumID <= 0 || seen[h.AlbumID] || norm(stripSuffix(h.Title)) != wantTitle {
+			continue
+		}
+		if a := norm(h.Artist); wantArtist != "" && a != wantArtist && !strings.Contains(a, wantArtist) && !strings.Contains(wantArtist, a) {
+			continue
+		}
+		if strings.Contains(strings.ToLower(h.Title+" "+h.Album), "karaoke") {
+			continue
+		}
+		seen[h.AlbumID] = true
+		out = append(out, Album{ID: h.AlbumID, Title: h.Album, Live: liveWord.MatchString(h.Title) || liveWord.MatchString(h.Album)})
+	}
+	if len(out) > 12 {
+		out = out[:12] // details for at most 12; the rest is rarely useful
+	}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for i := range out {
+		wg.Add(1)
+		go func(a *Album) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			c.albumDetails(ctx, a)
+		}(&out[i])
+	}
+	wg.Wait()
+	sort.SliceStable(out, func(i, j int) bool {
+		if ri, rj := out[i].rank(), out[j].rank(); ri != rj {
+			return ri < rj
+		}
+		yi, yj := out[i].Year, out[j].Year
+		if yi == "" || yj == "" {
+			return yi != "" && yj == ""
+		}
+		return yi < yj
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (c *Client) albumDetails(ctx context.Context, a *Album) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.DeezerAPI+"/album/"+strconv.FormatInt(a.ID, 10), nil)
+	if err != nil {
+		return
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	var body struct {
+		RecordType  string `json:"record_type"`
+		ReleaseDate string `json:"release_date"`
+		Tracks      int    `json:"nb_tracks"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body) != nil {
+		return
+	}
+	a.Type, a.Tracks = body.RecordType, body.Tracks
+	if len(body.ReleaseDate) >= 4 && body.ReleaseDate[:4] != "0000" {
+		a.Year = body.ReleaseDate[:4]
+	}
+}
+
+// AlbumTrack is one song on a Deezer album.
+type AlbumTrack struct {
+	Disc, Position int
+	Title, Artist  string
+	Duration       float64
+}
+
+// AlbumTracks lists the songs on a Deezer album in album order.
+func (c *Client) AlbumTracks(ctx context.Context, id int64) ([]AlbumTrack, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.DeezerAPI+"/album/"+strconv.FormatInt(id, 10)+"/tracks?limit=200", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("Deezer album tracks: %s", resp.Status)
+	}
+	var body struct {
+		Data []struct {
+			Title    string  `json:"title"`
+			Duration float64 `json:"duration"`
+			Position int     `json:"track_position"`
+			Disc     int     `json:"disk_number"`
+			Artist   struct {
+				Name string `json:"name"`
+			} `json:"artist"`
+		} `json:"data"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&body); err != nil {
+		return nil, err
+	}
+	if body.Error != nil {
+		return nil, errors.New("Deezer: " + body.Error.Message)
+	}
+	out := make([]AlbumTrack, 0, len(body.Data))
+	for i, d := range body.Data {
+		pos := d.Position
+		if pos <= 0 {
+			pos = i + 1
+		}
+		out = append(out, AlbumTrack{Disc: max(1, d.Disc), Position: pos, Title: d.Title, Artist: d.Artist.Name, Duration: d.Duration})
+	}
+	return out, nil
+}
+
+// MatchAlbum is the index of the album named title in albums (ignoring case,
+// accents and suffixes like "(Remastered)"), or -1.
+func MatchAlbum(albums []Album, title string) int {
+	want := norm(stripSuffix(title))
+	if want == "" {
+		return -1
+	}
+	for i, a := range albums {
+		if norm(stripSuffix(a.Title)) == want {
+			return i
+		}
+	}
+	return -1
+}
+
+// SameTitle: two song titles name the same song (case, accents, suffixes).
+func SameTitle(a, b string) bool { return norm(stripSuffix(a)) == norm(stripSuffix(b)) }

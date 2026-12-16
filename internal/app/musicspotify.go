@@ -353,6 +353,9 @@ func (m libraryShell) spotifyPickKey(msg tea.KeyPressMsg) (libraryShell, tea.Cmd
 			if o.save.album && o.save.song.Album != "" {
 				what = "album " + o.save.song.Album
 			}
+			if o.save.albumTitle != "" {
+				what = "album " + o.save.albumTitle
+			}
 			m.notice = fmt.Sprintf("⬇ Saving %q…", what)
 			m.renderStatus()
 			return m, m.saveOnline(*o.save)

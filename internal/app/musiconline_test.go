@@ -133,11 +133,17 @@ func TestOnlineSaveQueuesInDeemix(t *testing.T) {
 	m.s.ctx = context.Background()
 	m = selectTrack(m, 1)
 
-	// S opens the choice: just the song, or (without Lidarr) the album.
+	// S first asks Deezer which albums the song is on (none here), then
+	// opens the choice: just the song, or (without Lidarr) the album.
 	updated, cmd, _ := m.onlineKey("S")
+	if cmd == nil || updated.music.spotify != nil && updated.music.spotify.pick != nil {
+		t.Fatal("S looks up the albums first")
+	}
+	updated, _, _ = updated.updateOnline(cmd())
+	cmd = nil
 	pk := updated.music.spotify.pick
 	if cmd != nil || pk == nil || len(pk.options) != 2 ||
-		!strings.Contains(pk.options[0].label, "Just this song") || !strings.Contains(pk.options[1].label, "Whole album «Skunk»") {
+		!strings.Contains(pk.options[0].label, "Just this song") || !strings.Contains(pk.options[1].label, "Album «Skunk»") {
 		t.Fatalf("choice dialog: %+v", pk)
 	}
 	if !strings.Contains(pk.heading, "Nix Voor Jou") {
@@ -262,5 +268,114 @@ func TestOnlineSearchFromDialogAsksOcto(t *testing.T) {
 	}
 	if asked != "/rest/search3 bestel mar 50" {
 		t.Fatalf("asked %q", asked)
+	}
+}
+
+func TestOnlineAlbumsInDetailsAndSave(t *testing.T) {
+	arl := strings.Repeat("0f", 96)
+	var queued []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/search":
+			w.Write([]byte(`{"data":[
+				{"id":1,"title":"Nix Voor Jou","duration":249,"artist":{"name":"Doe Maar"},"album":{"id":10,"title":"Skunk"}},
+				{"id":2,"title":"Nix Voor Jou (Live)","duration":260,"artist":{"name":"Doe Maar"},"album":{"id":11,"title":"Hees Van Ahoy"}},
+				{"id":3,"title":"Nix Voor Jou","duration":249,"artist":{"name":"Coverband"},"album":{"id":12,"title":"Covers"}},
+				{"id":4,"title":"Nix Voor Jou - Karaoke","duration":249,"artist":{"name":"Doe Maar"},"album":{"id":13,"title":"Karaoke Hits"}}]}`))
+		case r.URL.Path == "/album/10/tracks":
+			w.Write([]byte(`{"data":[
+				{"title":"Pa","duration":200,"track_position":1,"disk_number":1,"artist":{"name":"Doe Maar"}},
+				{"title":"Nix Voor Jou","duration":249,"track_position":2,"disk_number":1,"artist":{"name":"Doe Maar"}},
+				{"title":"Sinds 1 Dag Of 2","duration":180,"track_position":3,"disk_number":1,"artist":{"name":"Doe Maar"}}]}`))
+		case r.URL.Path == "/album/10":
+			w.Write([]byte(`{"record_type":"album","release_date":"1982-01-01","nb_tracks":10}`))
+		case r.URL.Path == "/album/11":
+			w.Write([]byte(`{"record_type":"album","release_date":"2000-01-01","nb_tracks":29}`))
+		case r.URL.Path == "/api/connect":
+			w.Write([]byte(`{}`))
+		case r.URL.Path == "/api/loginArl":
+			w.Write([]byte(`{"status":1}`))
+		case r.URL.Path == "/api/addToQueue":
+			var in map[string]any
+			json.NewDecoder(r.Body).Decode(&in)
+			u, _ := in["url"].(string)
+			queued = append(queued, u)
+			w.Write([]byte(`{"result":true}`))
+		}
+	}))
+	defer srv.Close()
+	m := onlineShell(t)
+	m.music.deemix = newDeemixState(srv.URL, arl)
+	m.music.deemix.client.DeezerAPI = srv.URL
+	m.music.albums = []mpd.AlbumRef{{Artist: "Doe Maar", Album: "Skunk"}}
+	m.music.tracks[1].Album = "Skunk (Remastered)"
+	m.s.ctx = context.Background()
+	m = selectTrack(m, 1)
+
+	// Resting on a ☁ song schedules the lookup; a moved cursor cancels it.
+	tick := m.onlineAlbumsSync()
+	if tick == nil {
+		t.Fatal("lookup scheduled")
+	}
+	due := onlineAlbumsDue{key: onlineAlbumsKey(m.music.tracks[1]), song: m.music.tracks[1]}
+	if moved := selectTrack(m, 0); moved.onlineAlbumsFetch(due) != nil {
+		t.Fatal("cursor moved: no lookup")
+	}
+	m, fetch, _ := m.updateOnline(due)
+	if fetch == nil || !strings.Contains(m.Model.DetailsText(), "looking up the albums") {
+		t.Fatal("lookup runs and Details says so")
+	}
+	if m.onlineAlbumsSync() != nil || m.onlineAlbumsFetch(due) != nil {
+		t.Fatal("asked once per song")
+	}
+	updated, _, _ := m.updateOnline(fetch())
+	text := updated.Model.DetailsText()
+	if !strings.Contains(text, "On these albums") || !strings.Contains(text, "✓ Skunk (1982, album, 10 tracks)") ||
+		!strings.Contains(text, "· Hees Van Ahoy (2000, live, 29 tracks)") || strings.Contains(text, "Covers") || strings.Contains(text, "Karaoke") {
+		t.Fatalf("Details:\n%s", text)
+	}
+	if strings.Index(text, "✓ Skunk") > strings.Index(text, "Hees Van Ahoy") {
+		t.Fatal("studio album before live")
+	}
+	// The album the stream is from, with its songs and ▶ at this one, above
+	// the list of albums.
+	if !strings.Contains(text, "\nSkunk (1982, album, 10 tracks)\n  1 Pa  3:20\n▶ 2 Nix Voor Jou  4:09\n  3 Sinds 1 Dag Of 2  3:00\n") ||
+		strings.Index(text, "▶ 2 Nix") > strings.Index(text, "On these albums") {
+		t.Fatalf("track list:\n%s", text)
+	}
+
+	// S now offers the albums from Details right away.
+	opened, cmd, _ := updated.onlineKey("S")
+	pk := opened.music.spotify.pick
+	if cmd != nil || pk == nil || len(pk.options) != 3 || !strings.Contains(pk.options[1].label, "Album «Skunk» (1982, album, 10 tracks)") {
+		t.Fatalf("choice: %+v", pk)
+	}
+	opened.music.spotify.pick.index = 2
+	saving, cmd := opened.spotifyPickKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil || !strings.Contains(saving.notice, "album Hees Van Ahoy") {
+		t.Fatal(saving.notice)
+	}
+	saved, ok := cmd().(musicSaved)
+	if !ok || saved.err != nil || !saved.album || len(queued) != 1 || queued[0] != "https://www.deezer.com/album/11" {
+		t.Fatalf("saved %+v queued %v", saved, queued)
+	}
+}
+
+func TestOnlineAlbumsFallback(t *testing.T) {
+	m := onlineShell(t)
+	s := m.music.tracks[1]
+	if m.music.onlineAlbumsText(s) != "" {
+		t.Fatal("unknown: plain view")
+	}
+	m.music.onlineAlbumsMap()[onlineAlbumsKey(s)] = &onlineAlbumsEntry{done: true, err: context.DeadlineExceeded}
+	if m.music.onlineAlbumsText(s) != "" {
+		t.Fatal("error: plain view")
+	}
+	m.music.onlineAlbumsMap()[onlineAlbumsKey(s)] = &onlineAlbumsEntry{done: true}
+	if m.music.onlineAlbumsText(s) != "" {
+		t.Fatal("none found: plain view")
+	}
+	if m.onlineAlbumsSync() != nil {
+		t.Fatal("no Deemix: no lookup")
 	}
 }

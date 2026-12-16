@@ -10,7 +10,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -101,17 +103,21 @@ type musicSaved struct {
 	err   error
 }
 
-// onlineSave is one Deemix choice for a ☁ song: the song or its album.
+// onlineSave is one Deemix choice for a ☁ song: the song, its album, or a
+// chosen Deezer album it is on (albumID).
 type onlineSave struct {
-	song  mpd.Song
-	album bool
+	song       mpd.Song
+	album      bool
+	albumID    int64
+	albumTitle string
 }
 
 // onlineSaveFound: Lidarr's releases for a ☁ song (S), in the background.
 type onlineSaveFound struct {
-	song mpd.Song
-	hits []lidarr.AlbumHit
-	err  error
+	song   mpd.Song
+	hits   []lidarr.AlbumHit
+	err    error
+	albums *onlineAlbumsFound // Deezer albums, when not known yet
 }
 
 type musicSavedRescan struct{}
@@ -173,19 +179,41 @@ func onlineInfo(s mpd.Song) spotifylink.Info {
 // releases Lidarr knows (album, single), or without Lidarr the whole album
 // through Deemix. Lidarr is asked in the background first.
 func (m libraryShell) openOnlineSave(s mpd.Song) (libraryShell, tea.Cmd, bool) {
-	if !m.music.lidarr.enabled() {
+	ms := m.music
+	needAlbums := ms.deemixOn() && ms.onlineAlbumsMap()[onlineAlbumsKey(s)] == nil
+	if !ms.lidarr.enabled() && !needAlbums {
 		m.showOnlineSave(onlineSaveFound{song: s})
 		return m, nil, true
 	}
-	lc := m.music.lidarr.client
+	var lc *lidarr.Client
+	if ms.lidarr.enabled() {
+		lc = ms.lidarr.client
+	}
+	var dz *deemix.Client
+	if needAlbums {
+		dz = ms.deemix.client
+	}
 	info := onlineInfo(s)
-	m.notice = fmt.Sprintf("Looking up %q in Lidarr…", info.Title)
+	m.notice = fmt.Sprintf("Looking up releases of %q…", info.Title)
 	m.renderStatus()
 	return m, work(m.s.ctx, "Looking up releases…", func(ctx context.Context) tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, onlineTimeout)
 		defer cancel()
-		hits, err := lidarrHits(ctx, lc, info)
-		return onlineSaveFound{song: s, hits: hits, err: err}
+		found := onlineSaveFound{song: s}
+		var wg sync.WaitGroup
+		if dz != nil {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				f := lookupOnlineAlbums(ctx, dz, s)
+				found.albums = &f
+			}()
+		}
+		if lc != nil {
+			found.hits, found.err = lidarrHits(ctx, lc, info)
+		}
+		wg.Wait()
+		return found
 	}), true
 }
 
@@ -195,11 +223,18 @@ func (m *libraryShell) showOnlineSave(f onlineSaveFound) {
 	if ms.deemixOn() {
 		options = append(options, spotifyOption{label: "⬇ Just this song (Deemix)", save: &onlineSave{song: f.song}})
 	}
+	albums := ms.cachedOnlineAlbums(f.song)
+	if ms.deemixOn() {
+		for _, a := range albums {
+			options = append(options, spotifyOption{label: "⬇ Album «" + a.Title + "» (" + albumFacts(a) + ") · Deemix",
+				save: &onlineSave{song: f.song, album: true, albumID: a.ID, albumTitle: a.Title}})
+		}
+	}
 	for i := range f.hits {
 		h := f.hits[i]
 		options = append(options, spotifyOption{label: hitLabel(h), hit: &h})
 	}
-	if ms.deemixOn() && info.Album != "" && len(f.hits) == 0 {
+	if ms.deemixOn() && info.Album != "" && len(f.hits) == 0 && len(albums) == 0 {
 		options = append(options, spotifyOption{label: fmt.Sprintf("⬇ Whole album «%s» (Deemix)", info.Album), save: &onlineSave{song: f.song, album: true}})
 	}
 	if len(options) == 0 {
@@ -238,6 +273,9 @@ func (m libraryShell) saveOnline(o onlineSave) tea.Cmd {
 	if o.album && s.Album != "" {
 		title = s.Album
 	}
+	if o.albumTitle != "" {
+		title = o.albumTitle
+	}
 	return work(m.s.ctx, "Saving to library…", func(ctx context.Context) tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, onlineTimeout)
 		defer cancel()
@@ -250,6 +288,11 @@ func (m libraryShell) saveOnline(o onlineSave) tea.Cmd {
 			if arl, err = lc.DeemixARL(ctx); err != nil {
 				return musicSaved{title: title, album: o.album, err: err}
 			}
+		}
+		if o.albumID > 0 {
+			a := deemix.Album{ID: o.albumID, Title: o.albumTitle}
+			return musicSaved{title: title, album: true, track: deemix.Track{Album: a.Title, Artist: artist, AlbumID: a.ID},
+				err: dz.client.QueueLink(ctx, arl, a.Link())}
 		}
 		t, err := dz.client.FindTrack(ctx, artist, songTitle(s), s.Duration)
 		if err != nil {
@@ -265,7 +308,29 @@ func (m libraryShell) saveOnline(o onlineSave) tea.Cmd {
 func (m libraryShell) updateOnline(msg tea.Msg) (libraryShell, tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case onlineSaveFound:
+		if a := msg.albums; a != nil {
+			m.music.onlineAlbumsMap()[a.key] = &onlineAlbumsEntry{done: true, albums: a.albums, err: a.err, match: a.match, tracks: a.tracks}
+			m.renderMusicDetails()
+		}
 		m.showOnlineSave(msg)
+		return m, nil, true
+	case onlineAlbumsDue:
+		cmd := m.onlineAlbumsFetch(msg)
+		if cmd != nil && m.music.active {
+			m.renderMusicDetails() // "… looking up"
+		}
+		return m, cmd, true
+	case onlineAlbumsFound:
+		e := m.music.onlineAlbumsMap()[msg.key]
+		if e == nil {
+			e = &onlineAlbumsEntry{}
+			m.music.onlineAlbums[msg.key] = e
+		}
+		e.loading, e.done, e.albums, e.err = false, true, msg.albums, msg.err
+		e.match, e.tracks = msg.match, msg.tracks
+		if m.music.active {
+			m.renderMusicDetails()
+		}
 		return m, nil, true
 	case musicSaved:
 		if msg.err != nil {
@@ -286,4 +351,201 @@ func (m libraryShell) updateOnline(msg tea.Msg) (libraryShell, tea.Cmd, bool) {
 		), true
 	}
 	return m, nil, false
+}
+
+// --- albums a ☁ song is on (Details, column 4) ------------------------------
+
+const (
+	onlineAlbumsWait  = 500 * time.Millisecond // cursor rests this long first
+	onlineAlbumsLimit = 8
+)
+
+type onlineAlbumsEntry struct {
+	albums  []deemix.Album
+	match   int64               // the Deezer album the stream is from (0: none)
+	tracks  []deemix.AlbumTrack // its songs
+	err     error
+	loading bool
+	done    bool
+}
+
+type onlineAlbumsDue struct {
+	key  string
+	song mpd.Song
+}
+
+type onlineAlbumsFound struct {
+	key    string
+	albums []deemix.Album
+	match  int64
+	tracks []deemix.AlbumTrack
+	err    error
+}
+
+func onlineAlbumsKey(s mpd.Song) string {
+	low := func(v string) string { return strings.ToLower(strings.TrimSpace(v)) }
+	return low(songArtist(s)) + "\x00" + low(songTitle(s)) + "\x00" + low(s.Album)
+}
+
+// lookupOnlineAlbums asks Deezer which albums s is on and, for the album the
+// stream says it is from, its songs. A failed track list keeps the albums.
+func lookupOnlineAlbums(ctx context.Context, dz *deemix.Client, s mpd.Song) onlineAlbumsFound {
+	f := onlineAlbumsFound{key: onlineAlbumsKey(s)}
+	albums, err := dz.AlbumsFor(ctx, songArtist(s), songTitle(s), 0)
+	if err != nil {
+		f.err = err
+		return f
+	}
+	i := deemix.MatchAlbum(albums, s.Album)
+	if i >= 0 {
+		f.match = albums[i].ID
+		if tracks, err := dz.AlbumTracks(ctx, f.match); err == nil {
+			f.tracks = tracks
+		}
+	}
+	if len(albums) > onlineAlbumsLimit {
+		keep := albums[:onlineAlbumsLimit:onlineAlbumsLimit]
+		if i >= onlineAlbumsLimit {
+			keep = append(keep[:onlineAlbumsLimit-1:onlineAlbumsLimit-1], albums[i])
+		}
+		albums = keep
+	}
+	f.albums = albums
+	return f
+}
+
+func (ms *musicState) onlineAlbumsMap() map[string]*onlineAlbumsEntry {
+	if ms.onlineAlbums == nil {
+		ms.onlineAlbums = map[string]*onlineAlbumsEntry{}
+	}
+	return ms.onlineAlbums
+}
+
+// cachedOnlineAlbums: the albums found earlier for s (nil while unknown).
+func (ms *musicState) cachedOnlineAlbums(s mpd.Song) []deemix.Album {
+	if e := ms.onlineAlbumsMap()[onlineAlbumsKey(s)]; e != nil {
+		return e.albums
+	}
+	return nil
+}
+
+// onlineAlbumsSync asks for the albums of the ☁ song in Details once the
+// cursor has rested on it; Deezer is asked once per song.
+func (m libraryShell) onlineAlbumsSync() tea.Cmd {
+	ms := m.music
+	if ms == nil || !ms.deemixOn() {
+		return nil
+	}
+	s, ok := m.musicDetailSong()
+	if !ok || !mpd.IsRemote(s.File) || songTitle(s) == "" {
+		return nil
+	}
+	key := onlineAlbumsKey(s)
+	if e := ms.onlineAlbumsMap()[key]; e != nil {
+		return nil
+	}
+	due := onlineAlbumsDue{key: key, song: s}
+	return tea.Tick(onlineAlbumsWait, func(time.Time) tea.Msg { return due })
+}
+
+func (m libraryShell) onlineAlbumsFetch(due onlineAlbumsDue) tea.Cmd {
+	ms := m.music
+	s, ok := m.musicDetailSong()
+	if !ok || onlineAlbumsKey(s) != due.key || !ms.deemixOn() {
+		return nil // the cursor moved on
+	}
+	if ms.onlineAlbumsMap()[due.key] != nil {
+		return nil
+	}
+	ms.onlineAlbums[due.key] = &onlineAlbumsEntry{loading: true}
+	client := ms.deemix.client
+	return work(m.s.ctx, "Looking up albums…", func(ctx context.Context) tea.Msg {
+		ctx, cancel := context.WithTimeout(ctx, onlineTimeout)
+		defer cancel()
+		return lookupOnlineAlbums(ctx, client, due.song)
+	})
+}
+
+func albumFacts(a deemix.Album) string {
+	parts := nonEmpty(a.Year, a.Kind())
+	if a.Tracks > 0 {
+		parts = append(parts, fmt.Sprintf("%d tracks", a.Tracks))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// onlineAlbumsText is the "Also on" block in Details; empty while unknown or
+// when nothing was found (the plain view stays then).
+func (ms *musicState) onlineAlbumsText(s mpd.Song) string {
+	e := ms.onlineAlbumsMap()[onlineAlbumsKey(s)]
+	switch {
+	case e == nil || e.err != nil || (e.done && len(e.albums) == 0):
+		return ""
+	case e.loading:
+		return "\n… looking up the albums it is on\n"
+	}
+	var b strings.Builder
+	b.WriteString(ms.onlineTracklist(s, e))
+	b.WriteString("\nOn these albums\n")
+	for _, a := range e.albums {
+		mark := "·"
+		if ms.ownsAlbum(a.Title) {
+			mark = "✓"
+		}
+		fmt.Fprintf(&b, "%s %s (%s)\n", mark, a.Title, albumFacts(a))
+	}
+	return b.String()
+}
+
+// ownsAlbum: an album with this name is in the MPD library.
+func (ms *musicState) ownsAlbum(title string) bool {
+	for _, a := range ms.albums {
+		if strings.EqualFold(strings.TrimSpace(a.Album), strings.TrimSpace(title)) {
+			return true
+		}
+	}
+	return false
+}
+
+// onlineTracklist: the songs on the album the ☁ stream is from, ▶ at the
+// song itself; empty when Deezer has no such album or no track list.
+func (ms *musicState) onlineTracklist(s mpd.Song, e *onlineAlbumsEntry) string {
+	if e.match == 0 || len(e.tracks) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, a := range e.albums {
+		if a.ID == e.match {
+			fmt.Fprintf(&b, "\n%s (%s)\n", a.Title, albumFacts(a))
+		}
+	}
+	discs := e.tracks[len(e.tracks)-1].Disc > 1
+	width := len(strconv.Itoa(len(e.tracks)))
+	marked := false
+	for _, t := range e.tracks {
+		mark := " "
+		if !marked && deemix.SameTitle(t.Title, songTitle(s)) && (s.Track <= 0 || s.Track == t.Position || !hasTrack(e.tracks, s.Track, songTitle(s))) {
+			mark, marked = "▶", true
+		}
+		num := fmt.Sprintf("%*d", width, t.Position)
+		if discs {
+			num = fmt.Sprintf("%d-%0*d", t.Disc, width, t.Position)
+		}
+		title := t.Title
+		if t.Artist != "" && !strings.EqualFold(t.Artist, songArtist(s)) {
+			title += " — " + t.Artist
+		}
+		fmt.Fprintf(&b, "%s %s %s  %s\n", mark, num, title, clock(t.Duration))
+	}
+	return b.String()
+}
+
+// hasTrack: the song with this title sits at position pos.
+func hasTrack(tracks []deemix.AlbumTrack, pos int, title string) bool {
+	for _, t := range tracks {
+		if t.Position == pos && deemix.SameTitle(t.Title, title) {
+			return true
+		}
+	}
+	return false
 }

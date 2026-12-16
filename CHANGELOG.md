@@ -31,6 +31,17 @@ nomediaplayer is a fork of [podmutt](https://github.com/susamn/podmutt)
   Spotify links (artist added if needed, your folder names kept); without
   Lidarr, or when Lidarr knows no release, Deemix fetches the whole Deezer
   album. Works with only Deemix or only Lidarr set up.
+- **Which albums a ☁ song is on**: rest on a ☁ song and Details (column 4)
+  lists the albums it appears on by the same artist, from Deezer: studio
+  albums first, then singles/EPs, compilations and live, with year, kind and
+  track count; ✓ marks an album you already have. Covers by others and
+  karaoke are left out. S offers each of them, and Deemix fetches exactly
+  that edition. When Deezer finds nothing, Details stays as before. Deezer
+  often calls a best-of an album and gives the year of the reissue.
+- **The album the stream is from**: above that list, Details shows the
+  songs on the album the ☁ song comes from (Deezer's edition with the same
+  name), with track numbers and lengths and ▶ at the song itself; other
+  artists on a compilation are named. No matching album: only the list.
 - **Radio (`y`)**: similar songs keep the queue going. When at most one
   song is left, Octo's `getSimilarSongs` for the song that plays adds five
   more: your own songs as files, others as ☁ streams (S saves one while it

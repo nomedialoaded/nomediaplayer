@@ -242,6 +242,10 @@ func (m Model) WithStatus(notice, prompt string) Model {
 	m.data.Notice, m.data.Prompt = notice, prompt
 	return m
 }
+
+// DetailsText is the plain text the Details panel shows (tests, checks).
+func (m Model) DetailsText() string { return m.data.Details }
+
 func (m Model) WithDetails(text string) Model {
 	if text != m.data.Details || m.data.EpisodeDetails != nil {
 		m.detailScroll = 0

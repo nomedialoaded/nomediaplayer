@@ -136,3 +136,91 @@ func TestUnreachable(t *testing.T) {
 		t.Fatal("want an error")
 	}
 }
+
+func TestAlbumsFor(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/search":
+			w.Write([]byte(`{"data":[
+				{"id":1,"title":"Go Your Own Way (Live)","artist":{"name":"Fleetwood Mac"},"album":{"id":30,"title":"The Dance"}},
+				{"id":2,"title":"Go Your Own Way","artist":{"name":"Fleetwood Mac"},"album":{"id":20,"title":"Greatest Hits"}},
+				{"id":3,"title":"Go Your Own Way (2004 Remaster)","artist":{"name":"Fleetwood Mac"},"album":{"id":10,"title":"Rumours"}},
+				{"id":4,"title":"Go Your Own Way","artist":{"name":"Fleetwood Mac"},"album":{"id":40,"title":"Go Your Own Way"}},
+				{"id":5,"title":"Go Your Own Way","artist":{"name":"Someone Else"},"album":{"id":50,"title":"Covers"}},
+				{"id":6,"title":"Dreams","artist":{"name":"Fleetwood Mac"},"album":{"id":10,"title":"Rumours"}},
+				{"id":7,"title":"Go Your Own Way","artist":{"name":"Fleetwood Mac"},"album":{"id":10,"title":"Rumours"}},
+				{"id":8,"title":"Go Your Own Way","artist":{"name":"Fleetwood Mac"},"album":{"id":60,"title":"Unknown"}}]}`))
+		case "/album/10":
+			w.Write([]byte(`{"record_type":"album","release_date":"1977-02-04","nb_tracks":11}`))
+		case "/album/20":
+			w.Write([]byte(`{"record_type":"compile","release_date":"1988-11-21","nb_tracks":16}`))
+		case "/album/30":
+			w.Write([]byte(`{"record_type":"album","release_date":"1997-08-19","nb_tracks":17}`))
+		case "/album/40":
+			w.Write([]byte(`{"record_type":"single","release_date":"0000-00-00","nb_tracks":2}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c, _ := New("http://deemix.lan:6595")
+	c.DeezerAPI = srv.URL
+	got, err := c.AlbumsFor(context.Background(), "Fleetwood Mac", "Go Your Own Way", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, a := range got {
+		names = append(names, a.Title+"/"+a.Kind()+"/"+a.Year)
+	}
+	want := "Rumours/album/1977,Unknown/album/,Go Your Own Way/single/,Greatest Hits/compilation/1988,The Dance/live/1997"
+	if strings.Join(names, ",") != want {
+		t.Fatalf("got  %s\nwant %s", strings.Join(names, ","), want)
+	}
+	if got[0].Tracks != 11 || got[0].Link() != "https://www.deezer.com/album/10" {
+		t.Fatal(got[0])
+	}
+	if two, _ := c.AlbumsFor(context.Background(), "Fleetwood Mac", "Go Your Own Way", 2); len(two) != 2 {
+		t.Fatal("limit")
+	}
+	if _, err := c.AlbumsFor(context.Background(), "x", " ", 0); err == nil {
+		t.Fatal("want an error without a title")
+	}
+	if (Album{Type: "ep"}).Kind() != "EP" || (Album{}).Kind() != "album" {
+		t.Fatal("Kind")
+	}
+}
+
+func TestAlbumTracksAndMatch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/album/7/tracks":
+			w.Write([]byte(`{"data":[{"title":"A","duration":60,"track_position":1,"disk_number":1,"artist":{"name":"X"}},
+				{"title":"B","duration":61,"track_position":0,"disk_number":2,"artist":{"name":"X"}}]}`))
+		case "/album/8/tracks":
+			w.Write([]byte(`{"error":{"message":"no data"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c, _ := New("http://deemix.lan:6595")
+	c.DeezerAPI = srv.URL
+	got, err := c.AlbumTracks(context.Background(), 7)
+	if err != nil || len(got) != 2 || got[1].Position != 2 || got[1].Disc != 2 || got[0].Duration != 60 {
+		t.Fatal(got, err)
+	}
+	if _, err := c.AlbumTracks(context.Background(), 8); err == nil {
+		t.Fatal("Deezer error")
+	}
+	if _, err := c.AlbumTracks(context.Background(), 9); err == nil {
+		t.Fatal("404")
+	}
+	al := []Album{{Title: "Rumours"}, {Title: "Greatest Hits"}}
+	if MatchAlbum(al, "greatest hits (remastered)") != 1 || MatchAlbum(al, "Tusk") != -1 || MatchAlbum(al, "") != -1 {
+		t.Fatal("MatchAlbum")
+	}
+	if !SameTitle("Go Your Own Way - 2004 Remaster", "go your own way") {
+		t.Fatal("SameTitle")
+	}
+}
